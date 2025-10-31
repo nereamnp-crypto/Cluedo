@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Cluedo simultáneo — Multijugador (Firebase)</title>
+<meta name="theme-color" content="#141626"/>
+<style>
+  :root{--bg:#0b0c11;--panel:#141626;--card:#171a2b;--ink:#e9eaf3;--muted:#9aa0b4;--accent:#ffc64d;--ok:#3ed081;--warn:#ff6b81}
+  *{box-sizing:border-box} html,body{height:100%}
+  body{margin:0;padding:16px;font-family:ui-sans-serif,system-ui,Segoe UI,Roboto,Arial,sans-serif;color:var(--ink);
+    background:radial-gradient(1200px 800px at -10% -20%,#20233c 0,transparent 60%),radial-gradient(900px 700px at 120% 10%,#181a30 0,transparent 60%),var(--bg)}
+  .wrap{max-width:1000px;margin:0 auto}
+  header{text-align:center;margin:0 0 12px}
+  h1{margin:.2rem 0;font-size:clamp(22px,3.4vw,34px)}
+  .subtitle{margin:0;color:var(--muted);font-size:14px}
+  .card{background:linear-gradient(180deg,rgba(255,255,255,.04),transparent 60%),var(--card);border:1px solid rgba(255,255,255,.08);
+    border-radius:16px;padding:14px;margin-bottom:12px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  input,select,textarea{background:#1a1d33;color:var(--ink);border:1px solid rgba(255,255,255,.16);border-radius:10px;padding:9px 12px;font-size:14px}
+  input[type="number"]{width:90px} textarea{width:100%;min-height:64px}
+  button{cursor:pointer;border:1px solid rgba(255,255,255,.16);background:#1c1f34;color:var(--ink);padding:9px 12px;border-radius:10px;font-size:14px}
+  .primary{border-color:var(--accent);background:linear-gradient(180deg,rgba(255,198,77,.25),rgba(255,198,77,.08))}
+  .ok{border-color:rgba(62,208,129,.5);background:linear-gradient(180deg,rgba(62,208,129,.18),rgba(62,208,129,.08))}
+  .warn{border-color:rgba(255,107,129,.5);background:linear-gradient(180deg,rgba(255,107,129,.18),rgba(255,107,129,.08))}
+  .muted{color:var(--muted);font-size:12px}
+  .pill{font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid rgba(255,255,255,.16);color:var(--muted)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .list{white-space:pre-wrap;line-height:1.55}
+  .chat{max-height:220px;overflow:auto;background:#111426;border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:8px}
+  .msg{margin:0 0 8px}
+  .right{margin-left:auto}
+  .room rect{ cursor:pointer; }
+  .room rect:hover{ outline:2px solid rgba(255,198,77,.6); outline-offset:-2px; }
+  .secret{background:linear-gradient(180deg,rgba(255,255,255,.04),transparent 60%),#111426;border:1px dashed rgba(255,255,255,.25);padding:10px;border-radius:12px}
+  .secret small{color:#ffc64d}
+  code.inline{background:#0f1223;border:1px solid rgba(255,255,255,.08);padding:2px 6px;border-radius:6px}
+</style>
+</head>
+<body>
+<div class="wrap" role="application" aria-label="Cluedo simultáneo multijugador">
+  <header>
+    <h1>Cluedo simultáneo</h1>
+    <p class="subtitle">Crea la partida (anfitriona) o únete con PIN. Todo sincronizado en tiempo real.</p>
+  </header>
+
+  <!-- Lobby -->
+  <section class="card" aria-label="Conexión">
+    <div class="row">
+      <input id="name" placeholder="Tu nombre" aria-label="Nombre"/>
+      <button id="btnHost" class="primary" aria-label="Crear partida">Crear partida</button>
+      <input id="pin" placeholder="PIN" style="width:120px" aria-label="PIN de partida"/>
+      <button id="btnJoin" class="ok" aria-label="Unirse">Unirse</button>
+      <span class="muted right"><span id="status">Desconectado</span> · <span id="net">🟡</span></span>
+    </div>
+    <div class="row muted">
+      <span>PIN:</span><strong id="pinOut">—</strong>
+      <span class="right">Enlace: <a id="inviteLink" href="#" style="color:#ffd87a">—</a></span>
+    </div>
+  </section>
+
+  <!-- Config (solo anfitriona) -->
+  <section class="card" id="cfg" style="display:none" aria-label="Configuración del caso">
+    <div class="row">
+      <label class="pill" for="preset">Plantilla</label>
+      <select id="preset" aria-label="Plantilla">
+        <option value="clasico" selected>Clásico</option>
+        <option value="disney">Disney</option>
+        <option value="personal">Personalizado</option>
+      </select>
+      <label class="pill" for="rounds">Rondas</label><input id="rounds" type="number" min="3" max="15" value="8"/>
+      <label class="pill" for="rtime">Tiempo/ronda</label>
+      <select id="rtime"><option>45</option><option selected>60</option><option>90</option></select>
+      <label class="pill" for="accFrom">Acusar desde</label><input id="accFrom" type="number" min="1" max="15" value="4"/>
+      <button id="createCase" class="primary">Crear caso</button>
+    </div>
+    <div class="two" style="margin-top:8px">
+      <div><label for="suspects">Personas (coma)</label><textarea id="suspects"></textarea></div>
+      <div><label for="weapons">Objetos (coma)</label><textarea id="weapons"></textarea></div>
+    </div>
+    <div><label for="rooms">Lugares (coma)</label><textarea id="rooms"></textarea></div>
+
+    <!-- Panel secreto solo anfitriona -->
+    <div id="secretBox" class="secret" style="display:none; margin-top:10px" aria-live="polite">
+      <div class="row">
+        <strong>Solución secreta (solo en tu dispositivo)</strong>
+        <button id="hideSecret" class="warn right" title="Ocultar/mostrar">Ocultar</button>
+      </div>
+      <div id="secretContent" style="margin-top:6px"></div>
+      <small>Nota: esta información <u>no</u> se guarda en la base de datos ni la ven las jugadoras.</small>
+    </div>
+  </section>
+
+  <!-- Juego -->
+  <section class="card" id="game" style="display:none" aria-label="Tablero de juego">
+    <div class="row" aria-live="polite">
+      <span class="pill">Sala</span><strong id="gPin">—</strong>
+      <span class="pill">Ronda</span><strong id="gRound">0</strong>
+      <span class="pill">Tiempo</span><strong id="gTimer">—</strong>
+      <span class="pill">Jugadoras</span><span id="players" class="muted">—</span>
+    </div>
+
+    <!-- Panel anfitriona -->
+    <div id="hostPanel" style="display:none;margin-top:8px" aria-label="Controles de anfitriona">
+      <div class="row">
+        <button id="startRound" class="primary">Anunciar ronda</button>
+        <button id="addHint" class="ok">Añadir pista</button>
+        <button id="openAcc" class="warn">Abrir acusaciones</button>
+        <button id="reveal" class="warn">Revelar solución</button>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <input id="hintText" class="right" placeholder="Pista pública (p. ej.: No fue Ariel / No se usó la Lámpara / No ocurrió en Agrabah)"/>
+      </div>
+    </div>
+
+    <!-- Pistas y acusaciones -->
+    <div class="two" style="margin-top:10px">
+      <div>
+        <h3 style="margin:0 0 6px">Pistas públicas</h3>
+        <div id="hints" class="list muted">Sin pistas todavía.</div>
+      </div>
+      <div>
+        <h3 style="margin:0 0 6px">Acusaciones simultáneas</h3>
+        <div class="row">
+          <select id="aS" aria-label="Elegir persona"></select>
+          <select id="aW" aria-label="Elegir objeto"></select>
+          <select id="aR" aria-label="Elegir lugar"></select>
+          <button id="sendAcc" class="primary" aria-label="Enviar acusación">Acusar</button>
+        </div>
+        <div class="chat" id="accLog" style="margin-top:8px" aria-live="polite" aria-label="Registro de acusaciones"></div>
+      </div>
+    </div>
+
+    <!-- Chat breve -->
+    <div class="card" style="margin-top:10px" aria-label="Mensajería breve">
+      <div class="row">
+        <input id="chatInput" class="right" placeholder="Mensaje breve al grupo (opcional)"/>
+        <button id="sendChat">Enviar</button>
+      </div>
+      <div id="chatBox" class="chat" style="margin-top:8px" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <!-- TABLERO (sincronizado) -->
+  <section class="card" id="boardCard" aria-label="Tablero" style="margin-top:10px; display:none">
+    <div class="row">
+      <h3 style="margin:0">Tablero</h3>
+      <span class="muted">Coloca tu ficha tocando una sala. La anfitriona puede reiniciar.</span>
+      <button id="resetBoard" class="warn right" title="Solo anfitriona">Reiniciar tablero</button>
+    </div>
+
+    <!-- Leyenda de fichas -->
+    <div class="row" style="margin:8px 0">
+      <span class="pill">Fichas</span>
+      <span id="legend" class="muted"></span>
+    </div>
+
+    <!-- Plano estilo Cluedo (propio) -->
+    <div id="boardWrap" style="overflow:auto; border:1px solid rgba(255,255,255,.08); border-radius:12px; background:#0f1223; padding:8px">
+      <svg id="board" viewBox="0 0 600 400" width="100%" style="max-height:460px">
+        <defs>
+          <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="1"/>
+          </pattern>
+        </defs>
+        <rect x="0" y="0" width="600" height="400" fill="url(#grid)"/>
+
+        <!-- Salas (inspiradas, no oficiales) -->
+        <g class="room" data-room="Biblioteca">
+          <rect x="20" y="20" width="160" height="110" rx="10" fill="#1c213e" stroke="rgba(255,255,255,.12)"/>
+          <text x="100" y="75" fill="#cfd5f2" font-size="14" text-anchor="middle">Biblioteca</text>
+        </g>
+
+        <g class="room" data-room="Invernadero">
+          <rect x="220" y="20" width="160" height="110" rx="10" fill="#183d32" stroke="rgba(255,255,255,.12)"/>
+          <text x="300" y="75" fill="#cfeee0" font-size="14" text-anchor="middle">Invernadero</text>
+        </g>
+
+        <g class="room" data-room="Salón">
+          <rect x="420" y="20" width="160" height="110" rx="10" fill="#3a1f2f" stroke="rgba(255,255,255,.12)"/>
+          <text x="500" y="75" fill="#f5cfe0" font-size="14" text-anchor="middle">Salón</text>
+        </g>
+
+        <g class="room" data-room="Estudio">
+          <rect x="20" y="150" width="160" height="110" rx="10" fill="#2a2044" stroke="rgba(255,255,255,.12)"/>
+          <text x="100" y="205" fill="#d9cff5" font-size="14" text-anchor="middle">Estudio</text>
+        </g>
+
+        <g class="room" data-room="Comedor">
+          <rect x="220" y="150" width="160" height="110" rx="10" fill="#2f2a1e" stroke="rgba(255,255,255,.12)"/>
+          <text x="300" y="205" fill="#efe6cf" font-size="14" text-anchor="middle">Comedor</text>
+        </g>
+
+        <g class="room" data-room="Bodega">
+          <rect x="420" y="150" width="160" height="110" rx="10" fill="#222223" stroke="rgba(255,255,255,.12)"/>
+          <text x="500" y="205" fill="#e0e0e0" font-size="14" text-anchor="middle">Bodega</text>
+        </g>
+
+        <g class="room" data-room="Agrabah">
+          <rect x="20" y="280" width="160" height="100" rx="10" fill="#3d2b1f" stroke="rgba(255,255,255,.12)"/>
+          <text x="100" y="330" fill="#f3dfcf" font-size="14" text-anchor="middle">Agrabah</text>
+        </g>
+
+        <g class="room" data-room="Arendelle">
+          <rect x="220" y="280" width="160" height="100" rx="10" fill="#1b2c46" stroke="rgba(255,255,255,.12)"/>
+          <text x="300" y="330" fill="#cfe0f5" font-size="14" text-anchor="middle">Arendelle</text>
+        </g>
+
+        <g class="room" data-room="Atlántica">
+          <rect x="420" y="280" width="160" height="100" rx="10" fill="#123241" stroke="rgba(255,255,255,.12)"/>
+          <text x="500" y="330" fill="#cfeaf5" font-size="14" text-anchor="middle">Atlántica</text>
+        </g>
+
+        <g id="tokens"></g>
+      </svg>
+    </div>
+  </section>
+</div>
+
+<!-- SDKs compat desde CDN (no necesita npm) -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+
+<script>
+/*** CONFIG DE PROYECTO — us-central1 (del usuario) ***/
+const firebaseConfig = {
+  apiKey: "AIzaSyAbAhsHCsD7zXHjK2Gtpf5elJJdh1ia1tM",
+  authDomain: "cluedoo-c4982.firebaseapp.com",
+  databaseURL: "https://cluedoo-c4982-default-rtdb.firebaseio.com",
+  projectId: "cluedoo-c4982",
+  storageBucket: "cluedoo-c4982.appspot.com",
+  messagingSenderId: "871268994591",
+  appId: "1:871268994591:web:3c545a2b0925ca55124f2a"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+/* ===== Utilidades ===== */
+const $ = s=>document.querySelector(s);
+const byId = id=>document.getElementById(id);
+const uid = ()=>Math.random().toString(36).slice(2,10);
+const now = ()=>new Date().toLocaleTimeString();
+
+/* Hash SHA-256 */
+async function sha256Hex(text){
+  const enc = new TextEncoder().encode(text);
+  const buf = await crypto.subtle.digest('SHA-256', enc);
+  return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+function canon(s,w,r){ return [s,w,r].map(x=>x.trim().toLowerCase()).join(' | '); }
+
+/* Presets */
+const PRESETS = {
+  clasico:{
+    suspects:"La Duquesa, El Mayordomo, La Botánica, El Pianista, La Marquesa, El Chef",
+    weapons:"Candelabro, Daga, Llave inglesa, Veneno, Cuerda, Tubería",
+    rooms:"Biblioteca, Invernadero, Salón, Estudio, Comedor, Bodega"
+  },
+  disney:{
+    suspects:"Ariel, Aladdín, Jasmine, Simba, Mulan, Elsa, Tiana, Rapunzel, Mérida, Moana, Bella, Hércules",
+    weapons:"Rosa encantada, Lámpara mágica, Tridente, Zapato de cristal, Arpón de Maui, Manzana roja, Espada de Mulan",
+    rooms:"Agrabah, Arendelle, Atlántica, Castillo de Bestia, Bosque Encantado, Nueva Orleans, Motunui"
+  },
+  personal:{suspects:"",weapons:"",rooms:""}
+};
+
+/* UI refs */
+const statusEl = byId('status'), netEl = byId('net'), pinOut = byId('pinOut'), inviteLink = byId('inviteLink');
+const nameEl = byId('name'), pinEl = byId('pin'), btnHost = byId('btnHost'), btnJoin = byId('btnJoin');
+const cfg = byId('cfg'), game = byId('game'), hostPanel = byId('hostPanel');
+const gPin = byId('gPin'), gRound = byId('gRound'), gTimer = byId('gTimer'), playersEl = byId('players');
+const hintsEl = byId('hints'), hintText = byId('hintText');
+const presetSel = byId('preset'), suspectsTA = byId('suspects'), weaponsTA = byId('weapons'), roomsTA = byId('rooms');
+const roundsEl = byId('rounds'), rtimeEl = byId('rtime'), accFromEl = byId('accFrom');
+const startRoundBtn = byId('startRound'), addHintBtn = byId('addHint'), openAccBtn = byId('openAcc'), revealBtn = byId('reveal');
+const aS = byId('aS'), aW = byId('aW'), aR = byId('aR'), sendAccBtn = byId('sendAcc');
+const accLog = byId('accLog'), chatBox = byId('chatBox');
+const chatInput = byId('chatInput'), sendChatBtn = byId('sendChat');
+const secretBox = byId('secretBox'), secretContent = byId('secretContent'), hideSecretBtn = byId('hideSecret');
+
+/* Estado local */
+let ME = { uid:null, name:null, host:false, pin:null };
+let TIMER = null;
+
+/* Autenticación anónima + presencia */
+firebase.auth().signInAnonymously().catch(console.error);
+firebase.auth().onAuthStateChanged(u=>{
+  statusEl.textContent = u ? "Autenticado (anónimo)" : "Desconectado";
+});
+window.addEventListener('online', ()=> netEl.textContent = '🟢');
+window.addEventListener('offline', ()=> netEl.textContent = '🔴');
+
+/* Presets */
+function applyPreset(){
+  const p = PRESETS[presetSel.value];
+  suspectsTA.value = p.suspects; weaponsTA.value = p.weapons; roomsTA.value = p.rooms;
+}
+presetSel.addEventListener('change', applyPreset); applyPreset();
+
+/* Helpers */
+function parseCSV(t){ return t.split(',').map(s=>s.trim()).filter(Boolean); }
+function fillSelect(sel, arr){ sel.innerHTML=''; (arr||[]).forEach(x=>{const o=document.createElement('option');o.value=x;o.textContent=x; sel.appendChild(o);}); }
+function startLocalTimer(sec){
+  clearInterval(TIMER);
+  let t=sec; gTimer.textContent = t+'s';
+  TIMER = setInterval(()=>{ t--; gTimer.textContent = (t>=0? t+'s' : '⏰'); if(t<0){ clearInterval(TIMER); } },1000);
+}
+
+/* ====== LÓGICA DE SALA ====== */
+
+/* Crear sala (host) */
+btnHost.onclick = async ()=>{
+  const name = nameEl.value.trim(); if(!name) return alert("Escribe tu nombre.");
+  const pin = Math.random().toString(36).slice(2,8).toUpperCase();
+  const roomRef = db.ref('rooms/'+pin);
+  const myUid = uid();
+  await roomRef.set({
+    created: Date.now(),
+    hostUid: myUid, /* si usa Rules endurecidas, guarde auth.uid aquí */
+    round: 0, roundTime: 60, accFrom: 4, accOpen: false,
+    lists:{suspects:[],weapons:[],rooms:[]},
+    solutionHash: "", revealed: false, revealText: null,
+    hints:[], accs:[], chat:[], players:{}
+  });
+  await roomRef.child('players/'+myUid).onDisconnect().remove();
+  await roomRef.child('players/'+myUid).set({name, host:true, ts:Date.now()});
+  ME = {uid:myUid, name, host:true, pin};
+  enterRoom(pin);
+};
+
+/* Unirse */
+btnJoin.onclick = async ()=>{
+  const name = nameEl.value.trim(); if(!name) return alert("Escribe tu nombre.");
+  const pin = (pinEl.value.trim() || new URLSearchParams(location.search).get('pin') || '').toUpperCase();
+  if(!pin) return alert("Introduce el PIN.");
+  const snap = await db.ref('rooms/'+pin).get();
+  if(!snap.exists()) return alert("PIN no válido.");
+  const myUid = uid();
+  const roomRef = db.ref('rooms/'+pin);
+  await roomRef.child('players/'+myUid).onDisconnect().remove();
+  await roomRef.child('players/'+myUid).set({name, host:false, ts:Date.now()});
+  ME = {uid:myUid, name, host:false, pin};
+  enterRoom(pin);
+};
+
+/* Acceso directo por enlace */
+window.addEventListener('DOMContentLoaded', ()=>{
+  const qp = new URLSearchParams(location.search);
+  const p = qp.get('pin');
+  if(p){ pinEl.value = p.toUpperCase(); }
+});
+
+/* Entrar y suscribirse */
+function enterRoom(pin){
+  pinOut.textContent = pin; gPin.textContent = pin;
+  inviteLink.textContent = location.origin + location.pathname + '?pin=' + pin;
+  inviteLink.href = inviteLink.textContent;
+  cfg.style.display = ME.host ? 'block' : 'none';
+  game.style.display = 'block';
+  hostPanel.style.display = ME.host ? 'block' : 'none';
+  subscribe(pin); afterEnter();
+  enableBoardUI(); subscribeBoard(pin); bindRoomClicks(); updateLegend();
+}
+
+/* Suscripciones en tiempo real */
+function subscribe(pin){
+  const room = db.ref('rooms/'+pin);
+
+  room.child('players').on('value', s=>{
+    const val = s.val()||{};
+    playersEl.textContent = Object.values(val).map(p=>p.name+(p.host?" (Anfitriona)":"")).join(', ')||'—';
+    updateLegend();
+  });
+
+  room.child('round').on('value', s=>{ gRound.textContent = s.val()||0; });
+  room.child('roundTime').on('value', s=>{ const rt=s.val()||60; gTimer.textContent = rt+'s'; });
+  room.child('accOpen').on('value', s=>{
+    const open = !!s.val();
+    sendAccBtn.disabled = !open;
+    sendAccBtn.title = open ? "" : "Aún no están abiertas las acusaciones.";
+  });
+  room.child('lists').on('value', s=>{
+    const L = s.val()||{suspects:[],weapons:[],rooms:[]};
+    fillSelect(aS, L.suspects); fillSelect(aW, L.weapons); fillSelect(aR, L.rooms);
+  });
+
+  room.child('hints').on('value', s=>{
+    const arr = s.val()||[];
+    hintsEl.innerHTML = arr.length? arr.map(h=>'• '+h).join('\n') : 'Sin pistas todavía.';
+  });
+
+  room.child('accs').on('value', s=>{
+    const arr = s.val()||[];
+    accLog.innerHTML = '';
+    arr.forEach(a=>{
+      const p=document.createElement('p'); p.className='msg';
+      p.textContent = `[${a.time}] ${a.from}: ${a.s} + ${a.w} + ${a.r} → ${a.verdict||'pendiente'}`;
+      accLog.appendChild(p);
+    });
+    accLog.scrollTop = accLog.scrollHeight;
+  });
+
+  room.child('chat').on('value', s=>{
+    const arr = s.val()||[];
+    chatBox.innerHTML = '';
+    arr.forEach(m=>{
+      const p=document.createElement('p'); p.className='msg'; p.textContent = `[${m.time}] ${m.from}: ${m.text}`;
+      chatBox.appendChild(p);
+    });
+    chatBox.scrollTop = chatBox.scrollHeight;
+  });
+
+  room.child('revealed').on('value', async s=>{
+    const ok = !!s.val();
+    if(ok){
+      const sol = (await room.child('revealText').get()).val();
+      if(sol){ alert('Solución: ' + sol); }
+    }
+  });
+}
+
+/* ====== Gestión de solución secreta (solo anfitriona) ====== */
+function showHostSolution(person, weapon, room){
+  if(!ME.host) return;
+  secretBox.style.display = 'block';
+  secretContent.innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:8px">
+      <div><small>Persona</small><div><code class="inline">${person}</code></div></div>
+      <div><small>Objeto</small><div><code class="inline">${weapon}</code></div></div>
+      <div><small>Lugar</small><div><code class="inline">${room}</code></div></div>
+    </div>
+    <button id="copySol" class="ok">Copiar solución</button>
+    <small style="display:block;margin-top:6px">Úsala para escribir pistas coherentes. Nadie más la ve.</small>
+  `;
+  const copyBtn = document.getElementById('copySol');
+  copyBtn.onclick = ()=>{
+    navigator.clipboard.writeText(`${person} + ${weapon} + ${room}`);
+    copyBtn.textContent = 'Copiado ✔';
+    setTimeout(()=> copyBtn.textContent='Copiar solución', 1200);
+  };
+}
+hideSecretBtn.addEventListener('click', ()=>{
+  if(secretContent.style.display==='none'){ secretContent.style.display='block'; hideSecretBtn.textContent='Ocultar'; }
+  else{ secretContent.style.display='none'; hideSecretBtn.textContent='Mostrar'; }
+});
+
+/* Crear caso (host). Guarda solo el hash y muestra panel secreto local. */
+byId('createCase').onclick = async ()=>{
+  if(!ME.host) return;
+  const S = parseCSV(suspectsTA.value), W = parseCSV(weaponsTA.value), R = parseCSV(roomsTA.value);
+  if(S.length<3||W.length<3||R.length<3) return alert("Mínimo 3 por lista.");
+  const s = S[Math.floor(Math.random()*S.length)];
+  const w = W[Math.floor(Math.random()*W.length)];
+  const r = R[Math.floor(Math.random()*R.length)];
+  const hash = await sha256Hex(canon(s,w,r));
+  await db.ref('rooms/'+ME.pin).update({
+    round:0, roundTime: parseInt(rtimeEl.value,10), accFrom: parseInt(accFromEl.value,10),
+    accOpen:false,
+    lists:{suspects:S,weapons:W,rooms:R},
+    solutionHash: hash, revealed: false, revealText: null,
+    hints:[], accs:[]
+  });
+  // Mostrar solución solo a la anfitriona (no se guarda en DB)
+  showHostSolution(s,w,r);
+  alert("Caso creado. Comparte el PIN o el enlace.");
+};
+
+/* Controles anfitriona */
+startRoundBtn.onclick = async ()=>{
+  if(!ME.host) return;
+  const room = db.ref('rooms/'+ME.pin);
+  const cur = (await room.child('round').get()).val()||0;
+  const next = cur+1;
+  const allowAcc = next >= (await room.child('accFrom').get()).val();
+  await room.update({ round: next, accOpen: allowAcc });
+  startLocalTimer(parseInt((await room.child('roundTime').get()).val()||60,10));
+  pushChat("Sistema", `🔔 Ronda ${next} iniciada.`);
+};
+addHintBtn.onclick = async ()=>{
+  if(!ME.host) return;
+  const t = hintText.value.trim(); if(!t) return;
+  const ref = db.ref('rooms/'+ME.pin+'/hints'); const cur = (await ref.get()).val()||[];
+  cur.push(t); await ref.set(cur); hintText.value='';
+};
+openAccBtn.onclick = async ()=>{
+  if(!ME.host) return;
+  await db.ref('rooms/'+ME.pin).update({ accOpen:true });
+  pushChat("Sistema","⚖️ Acusaciones abiertas. Enviad vuestra acusación a la vez.");
+};
+revealBtn.onclick = async ()=>{
+  if(!ME.host) return;
+  const txt = prompt("Escribe la solución para revelar (Persona + Objeto + Lugar)", "");
+  if(!txt) return;
+  await db.ref('rooms/'+ME.pin).update({ revealed:true, revealText: txt });
+  pushChat("Sistema","🎉 Solución revelada.");
+};
+
+/* Enviar acusación (todas) — verificación por hash */
+sendAccBtn.onclick = async ()=>{
+  if(!ME.pin) return;
+  const room = db.ref('rooms/'+ME.pin);
+  const accOpen = (await room.child('accOpen').get()).val();
+  if(!accOpen) return alert("Aún no están abiertas las acusaciones.");
+  const s = aS.value, w = aW.value, r = aR.value; if(!s||!w||!r) return;
+  const targetHash = (await room.child('solutionHash').get()).val();
+  const mineHash = await sha256Hex(canon(s,w,r));
+  const correct = (mineHash === targetHash);
+
+  const entry = {from:ME.name, s, w, r, time: now(), verdict: correct ? "✅ CORRECTA" : "❌ Incorrecta"};
+  const accsRef = room.child('accs'); const cur = (await accsRef.get()).val()||[];
+  cur.push(entry); await accsRef.set(cur);
+  if(correct){ pushChat("Sistema", `🏆 ${ME.name} ha resuelto el caso.`); }
+};
+
+/* Chat breve */
+sendChatBtn.onclick = ()=>{ const t = chatInput.value.trim(); if(!t||!ME.pin) return; pushChat(ME.name,t); chatInput.value=''; };
+async function pushChat(from,text){
+  const ref = db.ref('rooms/'+ME.pin+'/chat');
+  const cur = (await ref.get()).val()||[]; cur.push({from,text,time:now()}); await ref.set(cur);
+}
+
+/* Presencia (borrado al salir) */
+function afterEnter(){
+  const meRef = db.ref('rooms/'+ME.pin+'/players/'+ME.uid);
+  db.ref('.info/connected').on('value', snap=>{
+    if(snap.val() === true){ meRef.onDisconnect().remove(); }
+  });
+}
+
+/* =================== TABLERO: estado y sincronización =================== */
+const boardCard = document.getElementById('boardCard');
+const resetBoardBtn = document.getElementById('resetBoard');
+const legendEl = document.getElementById('legend');
+const tokensLayer = document.getElementById('tokens');
+
+const COLOR_PALETTE = ['#ffd166','#06d6a0','#118ab2','#ef476f','#8ecae6','#ffadad','#bdb2ff','#caffbf','#fdffb6','#a0c4ff'];
+const PLAYER_COLORS = {}; // uid -> color
+
+function enableBoardUI(){
+  boardCard.style.display = 'block';
+  updateLegend();
+}
+async function updateLegend(){
+  if(!ME.pin) return;
+  const snap = await db.ref('rooms/'+ME.pin+'/players').get();
+  const players = snap.val() || {};
+  const entries = [];
+  let idx = 0;
+  for(const [uid,p] of Object.entries(players)){
+    if(!PLAYER_COLORS[uid]) PLAYER_COLORS[uid] = COLOR_PALETTE[idx++ % COLOR_PALETTE.length];
+    entries.push(`<span style="display:inline-flex;align-items:center;gap:6px;margin-right:10px">
+      <span style="width:10px;height:10px;border-radius:50%;background:${PLAYER_COLORS[uid]}"></span>
+      <span>${p.name}${p.host?' (Anfitriona)':''}</span>
+    </span>`);
+  }
+  legendEl.innerHTML = entries.join('');
+}
+function subscribeBoard(pin){
+  const boardRef = db.ref('rooms/'+pin+'/board');
+  boardRef.get().then(s=>{ if(!s.exists()) boardRef.set({ tokens: {} }); });
+  boardRef.on('value', s=>{
+    const val = s.val() || {tokens:{}};
+    renderTokens(val.tokens || {});
+  });
+}
+function renderTokens(tokens){
+  tokensLayer.innerHTML = '';
+  const layout = {}; // room -> [uids]
+  Object.entries(tokens).forEach(([uid,roomName])=>{
+    if(!layout[roomName]) layout[roomName] = [];
+    layout[roomName].push(uid);
+  });
+  const centers = {
+    'Biblioteca':[100,75], 'Invernadero':[300,75], 'Salón':[500,75],
+    'Estudio':[100,205], 'Comedor':[300,205], 'Bodega':[500,205],
+    'Agrabah':[100,330], 'Arendelle':[300,330], 'Atlántica':[500,330]
+  };
+  Object.entries(layout).forEach(([room, uids])=>{
+    const [cx, cy] = centers[room] || [300,200];
+    const r = 10;
+    const offsets = [[0,0],[-14,0],[14,0],[0,-14],[0,14]];
+    uids.forEach((uid, i)=>{
+      const [dx, dy] = offsets[i % offsets.length];
+      const c = document.createElementNS('http://www.w3.org/2000/svg','circle');
+      c.setAttribute('cx', cx+dx);
+      c.setAttribute('cy', cy+dy);
+      c.setAttribute('r', r);
+      c.setAttribute('fill', PLAYER_COLORS[uid] || '#ffd166');
+      c.setAttribute('stroke', 'rgba(0,0,0,.6)');
+      c.setAttribute('stroke-width','2');
+      c.setAttribute('data-uid', uid);
+      tokensLayer.appendChild(c);
+    });
+  });
+}
+function bindRoomClicks(){
+  document.querySelectorAll('#board .room').forEach(g=>{
+    g.addEventListener('click', async ()=>{
+      if(!ME.pin || !ME.uid) return;
+      const roomName = g.getAttribute('data-room');
+      await db.ref('rooms/'+ME.pin+'/board/tokens/'+ME.uid).set(roomName);
+    });
+  });
+}
+resetBoardBtn.addEventListener('click', async ()=>{
+  if(!ME.pin) return;
+  if(!ME.host){ alert('Solo la anfitriona debería usar esta acción.'); }
+  if(!confirm('¿Reiniciar posiciones del tablero?')) return;
+  await db.ref('rooms/'+ME.pin+'/board/tokens').set({});
+});
+</script>
+</body>
+</html>
